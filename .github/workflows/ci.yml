@@ -23,7 +23,7 @@ name: CI - Code Quality and Training
 
 on:
   push:
-    branches: [chp9-ci/cd-pipelines]
+    branches: [main]
   workflow_dispatch:
 
 jobs:
