@@ -1,0 +1,122 @@
+# .github/workflows/ci.yml
+#
+# CI Workflow — Code Quality Gate + DVC Pipeline (Chapter 9)
+#
+# Purpose: Validate that every code change passes its tests, then run
+#          the full DVC pipeline (process -> featurize -> train) and
+#          log the result to MLflow.
+#
+# This is CI (Continuous Integration) only. CD (actually deploying the
+# model behind an API, with Docker) is Chapter 10 — a separate job, on
+# purpose, so each chapter stays focused on one thing.
+#
+# This version is fully self-contained: it starts its OWN MLflow
+# tracking server, as a background step, on the same runner that trains
+# the model. Nothing here depends on a server running on your laptop,
+# so this workflow can actually finish green, start to finish.
+#
+# Triggers:
+#   - Every push to this branch
+#   - Manual trigger via the GitHub UI (workflow_dispatch)
+
+name: CI - Code Quality and Training
+
+on:
+  push:
+    branches: [chp9-ci/cd-pipelines]
+  workflow_dispatch:
+
+jobs:
+
+  # ── Job 1: Quality gate ──────────────────────────────────────────────────
+  # Runs first. Training only starts if this job passes.
+  test:
+    name: Lint and Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run tests
+        run: pytest tests/ -v --tb=short
+
+  # ── Job 2: DVC pipeline + MLflow ─────────────────────────────────────────
+  # Only starts once `test` has succeeded (needs: test).
+  train:
+    name: DVC Pipeline
+    runs-on: ubuntu-latest
+    needs: test
+
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI || 'http://localhost:5000' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Configure a DVC remote for this run
+        run: |
+          mkdir -p /tmp/dvc-remote
+          dvc remote add -d -f ci_remote /tmp/dvc-remote
+
+      - name: Start MLflow tracking server
+        run: |
+          mlflow server \
+            --host 127.0.0.1 \
+            --port 5000 \
+            --backend-store-uri sqlite:///mlflow.db \
+            --default-artifact-root /tmp/mlflow-artifacts \
+            > /tmp/mlflow.log 2>&1 &
+
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:5000/health > /dev/null; then
+              echo "MLflow server is ready."
+              break
+            fi
+            sleep 2
+          done
+          curl -sf http://localhost:5000/health
+
+      - name: Run the pipeline
+        run: |
+          git rm --cached data/raw/house_data.csv
+          dvc repro
+
+      - name: Push updated outputs
+        run: dvc push
+
+      - name: Show metrics
+        run: dvc metrics show
+
+      - name: Write job summary
+        run: |
+          echo "## House Price Pipeline Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
+          echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| MAE    | \`$(python -c "import json; d=json.load(open('metrics.json')); print(f\"{d['mae']:,.0f}\")")\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| RMSE   | \`$(python -c "import json; d=json.load(open('metrics.json')); print(f\"{d['rmse']:,.0f}\")")\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| R2     | \`$(python -c "import json; d=json.load(open('metrics.json')); print(f\"{d['r2']:.4f}\")")\` |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Git SHA:** \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
