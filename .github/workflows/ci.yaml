@@ -56,36 +56,13 @@ jobs:
           mkdir -p /tmp/dvc-remote
           dvc remote add -d ci_remote /tmp/dvc-remote
 
-      - name: Pull data
-        run: dvc pull
-
-      - name: Start a local MLflow server for this run
+      - name: Start MLflow tracking server
         run: |
           mlflow server \
-            --host 0.0.0.0 \
+            --host 127.0.0.1 \
             --port 5000 \
             --backend-store-uri sqlite:///mlflow.db \
             --default-artifact-root ./mlruns_artifacts \
-            > mlflow_server.log 2>&1 &
-
-
-      - name: Run the pipeline
-        run: dvc repro
-
-      - name: Push updated outputs
-        run: dvc push
-
-      - name: Show metrics
-        run: dvc metrics show
-
-      - name: Write job summary
-        run: |
-          echo "## House Price Pipeline Results" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
-          echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| MAE    | \`$(python -c "import json; d=json.load(open('metrics.json')); print(f\"{d['mae']:,.0f}\")")\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| RMSE   | \`$(python -c "import json; d=json.load(open('metrics.json')); print(f\"{d['rmse']:,.0f}\")")\` |" >> $GITHUB_STEP_SUMMARY
-          echo "| R2     | \`$(python -c "import json; d=json.load(open('metrics.json')); print(f\"{d['r2']:.4f}\")")\` |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Git SHA:** \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
+            > /tmp/mlflow.log 2>&1 &
+          
+          for i in $(seq 1 30); do
