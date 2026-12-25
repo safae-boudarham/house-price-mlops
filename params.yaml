@@ -23,7 +23,7 @@ train:
   random_state: 42
   # Hyperparameters for RandomForestRegressor
   random_forest:
-    n_estimators: 50
+    n_estimators: 100
     max_depth: 10
     min_samples_split: 2
 
