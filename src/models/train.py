@@ -25,6 +25,9 @@ from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import train_test_split
 
+mlflow.set_tracking_uri("http://localhost:5000")
+mlflow.set_experiment("house-price-prediction")
+
 # -------- Logging --------
 logging.basicConfig(
     level=logging.INFO,
@@ -120,10 +123,6 @@ def save_metrics(metrics: dict, output_path: str = "metrics.json") -> None:
         )
     logger.info(f"Saved metrics → {output_path}")
 
-# --------- MLflow logging ---------
-
-
-
 # --------- Pipeline entry point ---------
 def main():
     params = load_params()
@@ -159,16 +158,37 @@ def main():
 
     # --------- Train ---------
     model = get_model(params)
-    logger.info("Training model...")
-    model.fit(X_train, y_train)
-    logger.info("Training complete.")
-
-    # --------- Evaluate ----------
-    metrics = evaluate_model(model, X_test, y_test)
 
     # --------- Log to MLflow ---------
+    with mlflow.start_run(run_name="random_forest_run"):
+        # log the parameters (the settings we chose)
+        mlflow.log_param("model_type", params["train"]["model"])
+        if params["train"]["model"] == "random_forest":
+            rf = params["train"]["random_forest"]
+            mlflow.log_param("n_estimators", rf["n_estimators"])
+            mlflow.log_param("max_depth", rf["max_depth"])
 
-    # --------- Save model artifact locally ----------
+        # ... train the model as usual ...
+        logger.info("Training model...")
+        model.fit(X_train, y_train)
+        logger.info("Training complete.")
+
+        # ... evaluate as usual ...
+        metrics = evaluate_model(model, X_test, y_test)
+
+        # log the metrics — the results we measured
+        mlflow.log_metric("mae", metrics["mae"])
+        mlflow.log_metric("rmse", metrics["rmse"])
+        mlflow.log_metric("r2", metrics["r2"])
+
+        # log the model itself as an artifact
+        mlflow.sklearn.log_model(
+            model,
+            name="model",
+            skops_trusted_types=["sklearn.tree._tree.Tree"],
+        )
+
+    # --------- Save model artifact locally ---------
     # We save a local copy in addition to the MLflow artifact store.
     # DVC will version this file. The inference API loads from this path.
     joblib.dump(model, model_artifact_path)
